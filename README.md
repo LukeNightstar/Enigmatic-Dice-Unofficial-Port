@@ -40,6 +40,7 @@ This repository **modifies** JrDemiurge's Enigmatic Dice (1.3.1-1.20.1). The mod
   - Giant's Ring and Moai Charm attribute bonuses (health, damage, speed, knockback resistance) are applied again;
     the 1.21.1 port overrode a Curios method that Curios no longer calls. Only one Giant's Ring counts, as in the
     original: a second one cannot be equipped, and removing one ring no longer strips the size bonus of the other.
+  - Four-Leaf Clovers in the Ender Chest count toward Luck, together with those in the inventory.
 
 Every individual change is recorded in the git history of each branch.
 

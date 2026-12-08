@@ -1,6 +1,7 @@
 package net.jrdemiurge.enigmaticdice.event;
 
 import net.jrdemiurge.enigmaticdice.EnigmaticDice;
+import net.jrdemiurge.enigmaticdice.item.custom.FourLeafClover;
 import net.jrdemiurge.enigmaticdice.item.custom.UnequalExchange;
 import net.jrdemiurge.enigmaticdice.item.custom.souleater.SoulEaterDataStorage;
 import net.jrdemiurge.enigmaticdice.item.custom.unequalexchange.UnequalExchangeDataStorage;
@@ -28,6 +29,8 @@ public class PlayerTickHandler {
     public static void onPlayerTick(PlayerTickEvent.Post event) {
         Player player = event.getEntity();
         if (!player.level().isClientSide) {
+            FourLeafClover.updateLuck(player);
+
             // unequal exchange
             var data = UnequalExchangeDataStorage.get(player);
             data.tick();
