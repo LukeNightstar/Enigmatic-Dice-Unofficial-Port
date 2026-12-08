@@ -36,6 +36,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class RandomEventManager {
+    private static final String RESOURCE_PREFIX = "resource:";
+
     private final List<RandomEvent> events = new ArrayList<>();
     private final List<String> eventNames = new ArrayList<>();
     private final List<ResourceEventConfig> resourceEvents = new ArrayList<>();
@@ -324,8 +326,7 @@ public class RandomEventManager {
     }
 
     public void triggerRandomEvent(Level pLevel, Player pPlayer) {
-        if (!resourceEvents.isEmpty() && totalResourceWeight > 0
-                && pLevel.getRandom().nextFloat() < resourceChance) {
+        if (rollsResource(pLevel)) {
             triggerResourceEvent(pLevel, pPlayer);
             return;
         }
@@ -339,22 +340,27 @@ public class RandomEventManager {
         } while (!eventTriggered);
     }
 
-    private void triggerResourceEvent(Level pLevel, Player pPlayer) {
+    private boolean hasResources() {
+        return !resourceEvents.isEmpty() && totalResourceWeight > 0;
+    }
+
+    private boolean rollsResource(Level pLevel) {
+        return hasResources() && pLevel.getRandom().nextFloat() < resourceChance;
+    }
+
+    private int pickResourceIndex(Level pLevel) {
         int roll = pLevel.getRandom().nextInt(totalResourceWeight);
         int cumulative = 0;
-        ResourceEventConfig selected = null;
 
-        for (ResourceEventConfig config : resourceEvents) {
-            cumulative += config.weight;
-            if (roll < cumulative) {
-                selected = config;
-                break;
-            }
+        for (int i = 0; i < resourceEvents.size(); i++) {
+            cumulative += resourceEvents.get(i).weight;
+            if (roll < cumulative) return i;
         }
+        return resourceEvents.size() - 1;
+    }
 
-        if (selected == null) {
-            selected = resourceEvents.get(resourceEvents.size() - 1);
-        }
+    private void triggerResourceEvent(Level pLevel, Player pPlayer) {
+        ResourceEventConfig selected = resourceEvents.get(pickResourceIndex(pLevel));
 
         Identifier resourceLocation = Identifier.parse(selected.item);
         Item item = BuiltInRegistries.ITEM.getValue(resourceLocation);
@@ -385,28 +391,38 @@ public class RandomEventManager {
     }
 
     public void simulationRandomEvent(Level pLevel, Player pPlayer, int simulationsCount) {
-        Map<String, Integer> eventWinCounts = new HashMap<>();
+        saveResultsToFile(pLevel, pPlayer, simulateRolls(pLevel, pPlayer, simulationsCount), simulationsCount);
+    }
 
-        for (String eventName : eventNames) {
-            eventWinCounts.put(eventName, 0);
-        }
+    private Map<String, Integer> simulateRolls(Level pLevel, Player pPlayer, int simulationsCount) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String name : getOutcomeNames()) counts.put(name, 0);
 
         for (int i = 0; i < simulationsCount; i++) {
-            RandomEvent event;
-            String eventName;
-            boolean eventTriggered;
+            counts.merge(simulateRoll(pLevel, pPlayer), 1, Integer::sum);
+        }
+        return counts;
+    }
 
-            do {
-                int numberOfEvent = pLevel.getRandom().nextInt(events.size());
-                event = events.get(numberOfEvent);
-                eventName = eventNames.get(numberOfEvent);
-                eventTriggered = event.simulationExecute(pLevel, pPlayer);
-            } while (!eventTriggered);
-
-            eventWinCounts.put(eventName, eventWinCounts.get(eventName) + 1);
+    // Same rolls as triggerRandomEvent, without running the outcome.
+    private String simulateRoll(Level pLevel, Player pPlayer) {
+        if (rollsResource(pLevel)) {
+            return RESOURCE_PREFIX + resourceEventNames.get(pickResourceIndex(pLevel));
         }
 
-        saveResultsToFile(pLevel, pPlayer, eventWinCounts, simulationsCount);
+        int index;
+        do {
+            index = pLevel.getRandom().nextInt(events.size());
+        } while (!events.get(index).simulationExecute(pLevel, pPlayer));
+        return eventNames.get(index);
+    }
+
+    private List<String> getOutcomeNames() {
+        List<String> names = new ArrayList<>(eventNames);
+        if (hasResources()) {
+            for (String name : resourceEventNames) names.add(RESOURCE_PREFIX + name);
+        }
+        return names;
     }
 
     private void saveResultsToFile(Level pLevel, Player pPlayer, Map<String, Integer> eventWinCounts, int totalSimulations) {
@@ -435,6 +451,7 @@ public class RandomEventManager {
             writer.write("Player Luck: " + String.format("%.2f", pPlayer.getLuck()) + "\n");
             writer.write("\n");
 
+            int resourceCount = 0;
             int negativeCount = 0;
             int neutralCount  = 0;
             int positiveCount = 0;
@@ -446,7 +463,9 @@ public class RandomEventManager {
                 String name = e.getKey();
                 int count = (e.getValue() != null) ? e.getValue() : 0;
 
-                if (neg.contains(name)) {
+                if (name.startsWith(RESOURCE_PREFIX)) {
+                    resourceCount += count;
+                } else if (neg.contains(name)) {
                     negativeCount += count;
                 } else if (neu.contains(name)) {
                     neutralCount += count;
@@ -456,10 +475,13 @@ public class RandomEventManager {
             }
 
             double denom = totalSimulations > 0 ? totalSimulations : 1.0;
+            double resourcePercent = (resourceCount / denom) * 100.0;
             double negativeChance = (negativeCount / denom) * 100.0;
             double neutralChance  = (neutralCount  / denom) * 100.0;
             double positiveChance = (positiveCount / denom) * 100.0;
 
+            writer.write("Resources total: " + resourceCount + " occurrences (" +
+                    String.format("%.2f", resourcePercent) + "%)\n");
             writer.write("Negative events total: " + negativeCount + " occurrences (" +
                     String.format("%.2f", negativeChance) + "%)\n");
             writer.write("Neutral events total: "  + neutralCount  + " occurrences (" +
@@ -467,14 +489,7 @@ public class RandomEventManager {
             writer.write("Positive events total: " + positiveCount + " occurrences (" +
                     String.format("%.2f", positiveChance) + "%)\n\n");
 
-            List<Map.Entry<String, Integer>> sortedEntries = new ArrayList<>(eventWinCounts.entrySet());
-            sortedEntries.sort((e1, e2) -> {
-                int index1 = eventNames.indexOf(e1.getKey());
-                int index2 = eventNames.indexOf(e2.getKey());
-                return Integer.compare(index1, index2);
-            });
-
-            for (Map.Entry<String, Integer> entry : sortedEntries) {
+            for (Map.Entry<String, Integer> entry : eventWinCounts.entrySet()) {
                 String eName = entry.getKey();
                 int count = entry.getValue();
                 double percentage = (count / (double) totalSimulations) * 100;
@@ -491,10 +506,7 @@ public class RandomEventManager {
 
         Map<Integer, Map<String, Double>> luckPercentages = new LinkedHashMap<>();
 
-        List<RandomEvent> localEvents = this.events;
-        List<String> localEventNames = this.eventNames;
-        int eventsCount = localEvents.size();
-        if (eventsCount == 0) return luckPercentages;
+        if (events.isEmpty()) return luckPercentages;
 
         List<Integer> luckLevels = buildCustomLuckLevels();
         for (int luck : luckLevels) {
@@ -503,29 +515,9 @@ public class RandomEventManager {
                 luckAttr.setBaseValue(luck);
             }
 
-            Map<String, Integer> counts = new LinkedHashMap<>();
-            for (String name : localEventNames) counts.put(name, 0);
-
-            for (int i = 0; i < simulationsCount; i++) {
-                String eventName;
-                boolean triggered;
-                RandomEvent event;
-                do {
-                    int idx = pLevel.getRandom().nextInt(eventsCount);
-                    event = localEvents.get(idx);
-                    eventName = localEventNames.get(idx);
-                    triggered = event.simulationExecute(pLevel, fakePlayer);
-                } while (!triggered);
-
-                counts.put(eventName, counts.get(eventName) + 1);
-            }
-
             Map<String, Double> percentages = new LinkedHashMap<>();
-            for (String name : localEventNames) {
-                int c = counts.getOrDefault(name, 0);
-                double pct = (c / (double) simulationsCount) * 100.0;
-                percentages.put(name, pct);
-            }
+            simulateRolls(pLevel, fakePlayer, simulationsCount).forEach((name, count) ->
+                    percentages.put(name, (count / (double) simulationsCount) * 100.0));
 
             luckPercentages.put(luck, percentages);
         }
@@ -590,7 +582,7 @@ public class RandomEventManager {
                 return;
             }
 
-            for (String eventName : this.eventNames) {
+            for (String eventName : getOutcomeNames()) {
                 writer.write(String.format("%-" + nameColWidth + "." + (nameColWidth - 1) + "s", eventName));
                 for (int luck : luckLevels) {
                     Map<String, Double> map = luckPercentages.get(luck);
@@ -603,6 +595,16 @@ public class RandomEventManager {
 
             writer.write("\n");
 
+            writer.write(String.format("%-" + nameColWidth + "s", "Resources Total"));
+            for (int luck : luckLevels) {
+                double resourceSum = 0.0;
+                for (Map.Entry<String, Double> e : luckPercentages.get(luck).entrySet()) {
+                    if (e.getKey().startsWith(RESOURCE_PREFIX)) resourceSum += e.getValue();
+                }
+                writer.write(String.format("%" + luckColWidth + ".2f", resourceSum));
+            }
+            writer.write("\n");
+
             writer.write(String.format("%-" + nameColWidth + "s", "Positive Events Total"));
             for (int luck : luckLevels) {
                 Map<String, Double> map = luckPercentages.get(luck);
@@ -610,7 +612,8 @@ public class RandomEventManager {
                 if (map != null) {
                     for (Map.Entry<String, Double> e : map.entrySet()) {
                         String name = e.getKey();
-                        if ((negativeSet == null || !negativeSet.contains(name)) &&
+                        if (!name.startsWith(RESOURCE_PREFIX) &&
+                                (negativeSet == null || !negativeSet.contains(name)) &&
                                 (neutralSet == null || !neutralSet.contains(name))) {
                             Double v = e.getValue();
                             if (v != null) positiveSum += v;
